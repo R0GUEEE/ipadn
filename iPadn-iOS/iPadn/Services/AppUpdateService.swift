@@ -227,9 +227,12 @@ enum AppUpdateService {
         var kept = packageFolder
         try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
         // Remove stale packages from earlier versions while keeping sibling variant of current release.
-        let versionPrefix = "iPadn-\(release.version)"
+        let keep = Set([
+            packageFile(for: release, variant: .standard).lastPathComponent,
+            packageFile(for: release, variant: .lite).lastPathComponent
+        ])
         if let existing = try? FileManager.default.contentsOfDirectory(at: kept, includingPropertiesForKeys: nil) {
-            for item in existing where !item.lastPathComponent.hasPrefix(versionPrefix) {
+            for item in existing where !keep.contains(item.lastPathComponent) {
                 try? FileManager.default.removeItem(at: item)
             }
         }

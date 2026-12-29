@@ -134,7 +134,7 @@ struct DecryptLogView: View {
                     Menu {
                         Button("复制脱敏日志", systemImage: "doc.on.doc") {
                             UIPasteboard.general.setItems(
-                                [["public.utf8-plain-text": DiagnosticRedactor.sanitize(sanitizedExportText, secrets: secrets)]],
+                                [["public.utf8-plain-text": DiagnosticRedactor.sanitize(sanitizedExportText, secrets: secrets, dropMultilineValues: false)]],
                                 options: [.localOnly: true]
                             )
                             store.infoMessage = AppText.text("已复制脱敏日志")
@@ -166,7 +166,7 @@ struct DecryptLogView: View {
         do {
             // Re-sanitize at the export boundary. Raw fairplay-last.log is
             // deliberately never used, copied or handed to an extension.
-            let text = DiagnosticRedactor.sanitize(sanitizedExportText, secrets: secrets)
+            let text = DiagnosticRedactor.sanitize(sanitizedExportText, secrets: secrets, dropMultilineValues: false)
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("PackageExports", isDirectory: true)
                 .appendingPathComponent(UUID().uuidString)

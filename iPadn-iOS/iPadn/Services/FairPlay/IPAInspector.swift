@@ -290,21 +290,22 @@ struct ZipEntry {
 
 /// Minimal ZIP reader: central directory only, plus a per-entry reader that
 /// inflates just the first few kilobytes of an entry.
-struct ZipDirectory {
+final class ZipDirectory {
     let handle: FileHandle
     let entries: [ZipEntry]
     let isZip64: Bool
     let fileSize: UInt64
 
     init?(url: URL) {
-        guard let handle = try? FileHandle(forReadingFrom: url),
-              let size = try? handle.seekToEnd() else { return nil }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard let size = try? handle.seekToEnd() else { try? handle.close(); return nil }
         self.handle = handle
         self.fileSize = size
-        guard size > 22 else { return nil }
+        guard size > 22 else { try? handle.close(); return nil }
 
         let tailLength = Int(min(size, 70_000))
         guard let tail = FileSlices.read(handle, at: size - UInt64(tailLength), count: tailLength) else {
+            try? handle.close()
             return nil
         }
         var eocd: Int?
@@ -315,7 +316,10 @@ struct ZipDirectory {
         }
         guard let eocd, eocd + 22 <= tail.count,
               let entryCount = tail.le16(eocd + 10),
-              let cdOffset = tail.le32(eocd + 16) else { return nil }
+              let cdOffset = tail.le32(eocd + 16) else {
+            try? handle.close()
+            return nil
+        }
 
         if cdOffset == 0xFFFF_FFFF || entryCount == 0xFFFF {
             self.isZip64 = true
@@ -328,7 +332,10 @@ struct ZipDirectory {
             return
         }
         let cdSize = Int(min(size - UInt64(cdOffset), 16 * 1024 * 1024))
-        guard let directory = FileSlices.read(handle, at: UInt64(cdOffset), count: cdSize) else { return nil }
+        guard let directory = FileSlices.read(handle, at: UInt64(cdOffset), count: cdSize) else {
+            try? handle.close()
+            return nil
+        }
 
         var parsed: [ZipEntry] = []
         var cursor = 0
@@ -356,6 +363,8 @@ struct ZipDirectory {
         self.isZip64 = false
         self.entries = parsed
     }
+
+    deinit { try? handle.close() }
 
     func reader(for entry: ZipEntry) -> InflatingReader? {
         guard entry.method == 0 || entry.method == 8 else { return nil }

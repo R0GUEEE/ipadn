@@ -6,7 +6,8 @@ import Foundation
 enum DiagnosticRedactor {
     static let replacement = "[REDACTED]"
 
-    static func sanitize(_ text: String, secrets: [String] = []) -> String {
+    static func sanitize(_ text: String, secrets: [String] = [],
+                         dropMultilineValues: Bool = true) -> String {
         var value = text
         for secret in secrets.filter({ $0.count >= 4 }).sorted(by: { $0.count > $1.count }) {
             value = value.replacingOccurrences(of: secret, with: replacement)
@@ -14,22 +15,24 @@ enum DiagnosticRedactor {
                 value = value.replacingOccurrences(of: encoded, with: replacement)
             }
         }
-        let sensitive = #"(?i)(authorization|(?:set[-_]?)?cookie|password|passwd|\bpwd\b|token|secret|credential|apple[ _-]?id|\bdsid\b|dsprsid|personid|session[-_ ]?(?:id|key)|x-apple-|sinf\s*[:=<"'\[]|<key>\s*sinf\s*</key>|密[码钥]|令牌|凭据)"#
-        var droppingValue = false
-        value = value.components(separatedBy: .newlines).map { line in
-            if line.range(of: sensitive, options: .regularExpression) != nil {
-                // A key on its own can introduce an arbitrarily long value.
-                droppingValue = true
-                return replacement
-            }
-            if droppingValue {
-                // An untrusted multiline value can contain blank lines or a
-                // forged log prefix. Only the caller knows event boundaries;
-                // consume the remainder of this event without guessing.
-                return replacement
-            }
-            return line
-        }.joined(separator: "\n")
+        if dropMultilineValues {
+            let sensitive = #"(?i)(authorization|(?:set[-_]?)?cookie|password|passwd|\bpwd\b|token|secret|credential|apple[ _-]?id|\bdsid\b|dsprsid|personid|session[-_ ]?(?:id|key)|x-apple-|sinf\s*[:=<"'\[]|<key>\s*sinf\s*</key>|密[码钥]|令牌|凭据)"#
+            var droppingValue = false
+            value = value.components(separatedBy: .newlines).map { line in
+                if line.range(of: sensitive, options: .regularExpression) != nil {
+                    // A key on its own can introduce an arbitrarily long value.
+                    droppingValue = true
+                    return replacement
+                }
+                if droppingValue {
+                    // An untrusted multiline value can contain blank lines or a
+                    // forged log prefix. Only the caller knows event boundaries;
+                    // consume the remainder of this event without guessing.
+                    return replacement
+                }
+                return line
+            }.joined(separator: "\n")
+        }
         let patterns = [
             #"(?i)[A-Z0-9._%+\-]+(?:@|%40)[A-Z0-9.\-]+\.[A-Z]{2,}"#,
             #"(?i)https?://[^\s/]+:[^\s@]+@[^\s]+"#,
