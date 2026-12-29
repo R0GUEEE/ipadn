@@ -813,9 +813,11 @@ final class DownloadManager: NSObject, ObservableObject {
         let task: URLSessionDownloadTask
         let rawResume = try? Data(contentsOf: LocalResources.resumeURL(id))
         let resumeCompatible: Bool = {
-            // Resume blobs carry the original request's cellular policy; when
-            // Wi-Fi-only is active, start a fresh request so cellular is blocked.
-            guard !wifiOnly || cellularAllowed, let rawResume, !rawResume.isEmpty else { return false }
+            // Resume blobs created while cellular was allowed must not be fed to
+            // a Wi-Fi-only session on cellular; on Wi-Fi (or with an explicit
+            // cellular override) resume is safe and preserves progress.
+            guard !wifiOnly || cellularAllowed || !onCellular,
+                  let rawResume, !rawResume.isEmpty else { return false }
             // Background URLSession resume blobs contain NSURLSessionResumeInfoTempFileName /
             // background identifier keys that fail when fed into an ephemeral/foreground session.
             if !usingBackground,

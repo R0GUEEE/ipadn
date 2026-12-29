@@ -337,8 +337,8 @@ struct PackageInstallationView: View {
                     else { issue = AppText.text("无法开始安装，请检查安装方式，或导出安装包。"); store.installation.stopHosting() }
                 }
             } catch is CancellationError {
-                store.installation.stopHosting()
                 guard attempt == current else { return }
+                store.installation.stopHosting()
                 message = AppText.text("已取消安装。")
             } catch {
                 guard attempt == current else { return }

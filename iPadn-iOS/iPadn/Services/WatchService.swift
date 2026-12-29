@@ -72,7 +72,12 @@ enum WatchService {
             if let old = record?.version, VersionOrder.isNewer(listing.version, than: old) {
                 changes.append(.newVersion(listing.version))
             }
-            if !listing.version.isEmpty { next.version = listing.version }
+            // A stale/older listing must not lower the version baseline, or the
+            // next fresh listing emits a duplicate "new version" notification.
+            if !listing.version.isEmpty,
+               next.version.isEmpty || VersionOrder.isNewer(listing.version, than: next.version) {
+                next.version = listing.version
+            }
             if let price = listing.priceValue, price >= 0 {
                 let currency = listing.currency ?? next.currency
                 if !next.currency.isEmpty, currency != next.currency {

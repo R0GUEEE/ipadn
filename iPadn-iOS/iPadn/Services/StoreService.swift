@@ -168,6 +168,7 @@ enum StoreService {
             // every iPhone match as an Apple TV result.
             var rows: [[String: Any]] = []
             do { rows = try await searchEntities("software,tvSoftware") }
+            catch is CancellationError { throw CancellationError() }
             catch {
                 // The tvSoftware entity is unreliable on some storefronts.
                 rows = (try? await searchEntities("software")) ?? []

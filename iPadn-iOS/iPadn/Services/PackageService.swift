@@ -99,11 +99,18 @@ enum PackageService {
             if !result.isEmpty { return result }
         }
         // Fallback for UTF-16 / UTF-8 `.strings` text format if PropertyListSerialization declines comments/BOM.
-        let text = String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .utf16)
-            ?? String(data: data, encoding: .utf16LittleEndian)
-            ?? String(data: data, encoding: .utf16BigEndian)
-            ?? ""
+        // Detect encoding before decoding: U+0000 is valid UTF-8, so `?? .utf8`
+        // always succeeds on NUL-interleaved UTF-16 text and hides the fallback.
+        let text: String
+        if data.starts(with: [0xFF, 0xFE]) {
+            text = String(data: data, encoding: .utf16LittleEndian) ?? ""
+        } else if data.starts(with: [0xFE, 0xFF]) {
+            text = String(data: data, encoding: .utf16BigEndian) ?? ""
+        } else if data.contains(0) {
+            text = String(data: data, encoding: .utf16) ?? ""
+        } else {
+            text = String(data: data, encoding: .utf8) ?? ""
+        }
         guard !text.isEmpty else { return [:] }
         var parsed: [String: String] = [:]
         let pattern = #"\"([^\"]+)\"\s*=\s*\"([^\"]*)\"\s*;"#

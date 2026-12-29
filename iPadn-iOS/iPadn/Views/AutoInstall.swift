@@ -19,6 +19,7 @@ enum AutoInstall {
               store.externalDownloadPrompt == nil, store.errorMessage == nil else { return }
 
         let nextView: AnyView
+        let pendingRemoval: () -> Void
         if let id = store.downloads.pendingAutoInstalls.first {
             guard let job = store.downloads.jobs.first(where: { $0.id == id && $0.status == .completed }) else {
                 store.downloads.pendingAutoInstalls.removeAll { $0 == id }
@@ -36,7 +37,7 @@ enum AutoInstall {
                     .toggleStyle(TintedSwitchToggleStyle())
                     .preferredColorScheme(store.settings.appearance == "system" ? nil : store.settings.appearance == "dark" ? .dark : .light)
             )
-            store.downloads.pendingAutoInstalls.removeAll { $0 == id }
+            pendingRemoval = { store.downloads.pendingAutoInstalls.removeAll { $0 == id } }
         } else if let target = store.downloads.pendingExternalAutoInstalls.first {
             guard FileManager.default.fileExists(atPath: target.fileURL.path) else {
                 store.downloads.pendingExternalAutoInstalls.removeAll { $0.id == target.id }
@@ -61,7 +62,7 @@ enum AutoInstall {
                     .toggleStyle(TintedSwitchToggleStyle())
                     .preferredColorScheme(store.settings.appearance == "system" ? nil : store.settings.appearance == "dark" ? .dark : .light)
             )
-            store.downloads.pendingExternalAutoInstalls.removeAll { $0.id == target.id }
+            pendingRemoval = { store.downloads.pendingExternalAutoInstalls.removeAll { $0.id == target.id } }
         } else {
             return
         }
@@ -86,7 +87,11 @@ enum AutoInstall {
                 presentNext(store)
             }
         }
+        // Hold the sheet before dequeuing: removing the pending entry publishes
+        // a change that re-enters presentSoon, and losing the host check above
+        // must not drop the queued auto-install.
         showing = sheet
+        pendingRemoval()
         top.present(sheet, animated: true)
     }
 }

@@ -459,6 +459,19 @@ actor VersionMetadataStore {
     private var inFlight = 0
     private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
     private let diskQueue = DispatchQueue(label: "ipadn.version-metadata.disk", qos: .utility)
+    nonisolated private let generationLock = NSLock()
+    nonisolated(unsafe) private var _cacheGeneration = UUID()
+    private var cacheGeneration: UUID {
+        generationLock.lock(); defer { generationLock.unlock() }
+        return _cacheGeneration
+    }
+    private func bumpGeneration() {
+        generationLock.lock(); _cacheGeneration = UUID(); generationLock.unlock()
+    }
+    nonisolated private func isCurrentGeneration(_ generation: UUID) -> Bool {
+        generationLock.lock(); defer { generationLock.unlock() }
+        return _cacheGeneration == generation
+    }
     private var persistTask: Task<Void, Never>?
 
     static func key(platform: AppPlatform, appID: String, versionID: String) -> String {
@@ -493,8 +506,13 @@ actor VersionMetadataStore {
     func saveIcon(_ data: Data, key: String) async throws {
         let url = Self.iconURL(key)
         let queue = diskQueue
+        let generation = cacheGeneration
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
+                guard self.isCurrentGeneration(generation) else {
+                    continuation.resume()
+                    return
+                }
                 do {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: url, options: .atomic)
@@ -504,6 +522,7 @@ actor VersionMetadataStore {
                 }
             }
         }
+        guard isCurrentGeneration(generation) else { return }
         VersionIconCache.remove(key)
         if let prepared = await Task.detached(priority: .utility, operation: { () -> UIImage? in
             guard let image = UIImage(data: data) else { return nil }
@@ -512,7 +531,7 @@ actor VersionMetadataStore {
                 return await image.byPreparingForDisplay() ?? image
             }
             return await VersionIconCache.prepareThumbnail(from: data)
-        }).value {
+        }).value, isCurrentGeneration(generation) {
             VersionIconCache.store(prepared, for: key)
         }
     }
@@ -578,6 +597,7 @@ actor VersionMetadataStore {
     }
 
     func clearCache() throws {
+        bumpGeneration()
         persistTask?.cancel()
         persistTask = nil
         cache.removeAll()
@@ -647,7 +667,10 @@ actor VersionMetadataStore {
                                          allowCached: allowCached) {
             return hit
         }
+        let generation = cacheGeneration
         var value = try await fetch()
+        // A cache clear while fetch was in flight must not resurrect the entry.
+        guard isCurrentGeneration(generation) else { return value }
         let rejectingID = Self.versionID(from: key)
         if let knownVersion {
             let cleanKnown = VersionService.sanitizedVersion(knownVersion, rejectingID: rejectingID)

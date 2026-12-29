@@ -2208,7 +2208,11 @@ final class ToolStore: ObservableObject {
             (byPlatform[platform.rawValue] ?? []).compactMap { $0.split(separator: "|").last.map(String.init) }
         }
         let lookupIDs = Set(ids(.iOS) + ids(.iPadOS) + ids(.macOS))
-        if let found = try? await StoreService.lookup(ids: Array(lookupIDs), country: country) {
+        let found = try? await StoreService.lookup(ids: Array(lookupIDs), country: country)
+        // A transient lookup failure is not evidence of "no updates": keep the
+        // existing results and retry instead of caching an empty result for 6h.
+        guard lookupIDs.isEmpty || found != nil else { return }
+        if let found {
             for platform in [AppPlatform.iOS, .iPadOS, .macOS] {
                 for id in ids(platform) {
                     guard let app = found.apps[id] else { continue }
@@ -2932,6 +2936,10 @@ final class ToolStore: ObservableObject {
                 policy: accountPolicy,
                 restoreDeviceIdentity: false
             )
+            // The activeID sink schedules accountChanged on a new Task; mark
+            // the restored account as already seen so it cannot clobber the
+            // import summary or settings after this function returns.
+            lastAccountID = apple.activeID
             infoMessage = Self.accountImportMessage(outcome, includedSettings: false)
             return
         }
@@ -3010,6 +3018,7 @@ final class ToolStore: ObservableObject {
             return true
         }
         settings = restoredSettings
+        lastAccountID = apple.activeID
         updateLocalResults()
         if let accountOutcome {
             infoMessage = Self.accountImportMessage(accountOutcome, includedSettings: true)
