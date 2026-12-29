@@ -205,7 +205,8 @@ enum MachOScan {
             }
             let cmd = pair.0
             let cmdsize = pair.1
-            guard cmdsize >= 8, position + Int(cmdsize) <= commands.count else { break }
+            guard cmdsize >= 8, (cmdsize & 3) == 0,
+                  position + Int(cmdsize) <= commands.count else { break }
             if cmd == lcEncryptionInfo || cmd == lcEncryptionInfo64, position + 20 <= commands.count {
                 let values = commands.withUnsafeBytes { raw -> (UInt32, UInt32, UInt32) in
                     (raw.loadUnaligned(fromByteOffset: position + 8, as: UInt32.self),

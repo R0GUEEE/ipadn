@@ -214,13 +214,19 @@ static int fp_parse_thin(int fd, uint64_t off, uint64_t size, fp_slice_t *s,
         if (lc.cmdsize < sizeof(struct load_command) ||
             (lc.cmdsize & 3u) != 0 ||
             (uint64_t)lc.cmdsize > limit - pos) {
-            break;
+            snprintf(err, errlen, "invalid load command size %u", lc.cmdsize);
+            free(cmds);
+            return -1;
         }
         if (lc.cmd == LC_ENCRYPTION_INFO_64 || lc.cmd == LC_ENCRYPTION_INFO) {
             size_t min_size = (lc.cmd == LC_ENCRYPTION_INFO_64)
                 ? sizeof(struct encryption_info_command_64)
                 : sizeof(struct encryption_info_command);
-            if (lc.cmdsize < min_size) break;
+            if (lc.cmdsize < min_size) {
+                snprintf(err, errlen, "truncated encryption info command");
+                free(cmds);
+                return -1;
+            }
             struct encryption_info_command e;
             memcpy(&e, cmds + pos, sizeof e);
             if (!s->has_enc || s->cryptid == 0 || e.cryptid != 0) {
@@ -231,7 +237,11 @@ static int fp_parse_thin(int fd, uint64_t off, uint64_t size, fp_slice_t *s,
                 s->cryptid = e.cryptid;
             }
         } else if (lc.cmd == LC_CODE_SIGNATURE) {
-            if (lc.cmdsize < sizeof(struct linkedit_data_command)) break;
+            if (lc.cmdsize < sizeof(struct linkedit_data_command)) {
+                snprintf(err, errlen, "truncated code signature command");
+                free(cmds);
+                return -1;
+            }
             struct linkedit_data_command l;
             memcpy(&l, cmds + pos, sizeof l);
             s->cs_off = l.dataoff;
@@ -652,16 +662,14 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log, 
         return 1;
     }
 
-    char *work_path = NULL;
-    const char *target_path = out_path;
-    if (same_path) {
-        size_t len = strlen(out_path) + 16;
-        work_path = malloc(len);
-        if (!work_path) return -1;
-        snprintf(work_path, len, "%s.fptmp", out_path);
-        unlink(work_path);
-        target_path = work_path;
-    }
+    // Always decrypt through a sibling temporary file and rename only on
+    // success, so a failure never destroys a pre-existing out_path.
+    size_t len = strlen(out_path) + 16;
+    char *work_path = malloc(len);
+    if (!work_path) return -1;
+    snprintf(work_path, len, "%s.fptmp", out_path);
+    unlink(work_path);
+    const char *target_path = work_path;
     if (fp_copy_file(in_path, target_path) != 0) {
         fp_log(log, ctx, "  copy failed: %s", strerror(errno));
         free(work_path);
@@ -749,12 +757,12 @@ int fp_decrypt_file_ex(const char *in_path, const char *out_path, fp_log_t log, 
         }
     }
     close(out);
-    if (rc == 0 && same_path) {
+    if (rc == 0) {
         if (rename(target_path, out_path) != 0) {
             unlink(target_path);
             rc = -1;
         }
-    } else if (rc != 0) {
+    } else {
         unlink(target_path);
     }
     free(work_path);

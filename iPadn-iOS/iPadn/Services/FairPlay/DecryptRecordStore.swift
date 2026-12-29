@@ -221,7 +221,9 @@ final class DecryptRecordStore: ObservableObject {
     private func pruneUnusedIcons() {
         let keep = Set(records.compactMap(\.iconName))
         let directory = iconDirectory
-        persistQueue.async {
+        // Run synchronously on the persistence queue so a later storeIcon()
+        // cannot write a new icon between computing `keep` and deleting files.
+        persistQueue.sync {
             let fm = FileManager()
             guard let entries = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
             for url in entries where !keep.contains(url.lastPathComponent) {

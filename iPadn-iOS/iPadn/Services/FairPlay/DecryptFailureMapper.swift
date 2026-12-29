@@ -177,14 +177,14 @@ enum DecryptFailureMapper {
     /// The same log line also reports the `mmap=` errno, and the fallback modes
     /// (`READ|EXEC/cryptid1`) fail for their own reasons: taking either as the
     /// verdict is how ENOMEM used to be shown as "no decryption key for this
-    /// Apple ID". Main path (`…cid2…`) wins; the exec fallback is only used when
+    /// Apple ID". Main path (`…cryptid2…`) wins; the exec fallback is only used when
     /// the main path never reported an errno.
     private static func lastErrno(_ lines: [String]) -> Int32? {
         var main: Int32?
         var fallback: Int32?
         for line in lines where line.contains("mremap=-1(") {
             guard let code = errnoInsideMremap(line) else { continue }
-            if line.contains("cid2") && !line.contains("EXEC") {
+            if line.contains("cryptid2") && !line.contains("EXEC") {
                 main = code
             } else {
                 fallback = code

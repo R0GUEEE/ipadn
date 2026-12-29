@@ -242,6 +242,7 @@ enum FairPlayDecryptor {
         var firstFailure: String?
         let total = max(encryptedFiles.count, 1)
         for (index, row) in encryptedFiles.enumerated() {
+            lastAttempt = nil
             if isCancelled() { throw Failure.cancelled }
             guard let url = safeChildURL(in: appDir, relative: row.path) else {
                 failed += 1
@@ -273,7 +274,11 @@ enum FairPlayDecryptor {
                 try? manager.removeItem(at: scratch)
                 throw Failure.cancelled
             }
-            lastAttempt = attemptLines.last
+            // Prefer the primary READ/cryptid2 line; the READ|EXEC/cryptid1
+            // fallback always fails with mmap EPERM on an unentitled process.
+            lastAttempt = attemptLines.last(where: {
+                $0.localizedCaseInsensitiveContains("cryptid2") && !$0.localizedCaseInsensitiveContains("exec")
+            }) ?? attemptLines.last
             switch status {
             case 0:
                 var replaced = false
@@ -331,7 +336,7 @@ enum FairPlayDecryptor {
         log(FairPlayLine(kind: stillEncrypted == 0 ? .ok : .fail,
                          text: "prepack: \(after.count) Mach-O, \(stillEncrypted) still encrypted"))
 
-        guard decrypted > 0 else {
+        guard decrypted > 0 || (failed == 0 && stillEncrypted == 0) else {
             throw Failure.notDecryptable(diagnose(firstFailure: firstFailure,
                                                  failed: failed, stillEncrypted: stillEncrypted))
         }
@@ -395,7 +400,7 @@ enum FairPlayDecryptor {
 
     /// Turns the C core's failure line into something the user can act on.
     ///
-    /// Only the main path's errno (`…cid2…`) is allowed to produce a conclusion:
+    /// Only the main path's errno (`…cryptid2…`) is allowed to produce a conclusion:
     /// the `READ|EXEC/cryptid1` fallback always fails with mmap EPERM on an
     /// unentitled process, and reading that as "no key for this account" is what
     /// used to send users on a pointless App Store detour.
@@ -404,7 +409,7 @@ enum FairPlayDecryptor {
         guard let raw = firstFailure else { return text }
         let line = raw.trimmingCharacters(in: .whitespaces)
         let lower = line.lowercased()
-        let mainPath = lower.contains("cid2") && !lower.contains("exec")
+        let mainPath = lower.contains("cryptid2") && !lower.contains("exec")
         if mainPath && (lower.contains("not permitted") || lower.contains("permission denied")) {
             // The most common cause by far, and the only one the user can fix:
             // the account that downloaded the app was never signed into the

@@ -131,7 +131,7 @@ final class FairPlayService: ObservableObject {
                 self.fraction = 1
                 self.step = "完成"
                 self.detail = value.outputURL.lastPathComponent
-                let clean = value.verification?.isClean ?? false
+                let clean = value.verification?.isClean ?? true
                 let untouched = value.decrypted == 0 && value.failed == 0
                 self.phase = clean && !untouched ? .finished : (untouched ? .finished : .failed)
                 if untouched {
