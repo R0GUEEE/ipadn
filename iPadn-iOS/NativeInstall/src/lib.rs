@@ -46,8 +46,14 @@ static CANCELLED: AtomicBool = AtomicBool::new(false);
 static CANCEL_NOTIFY: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 async fn wait_cancelled() {
+    // Enable the waiter before checking the flag so a cancel occurring between
+    // the check and registration cannot be lost (notify_waiters stores no permit).
+    let notified = CANCEL_NOTIFY.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
     while !CANCELLED.load(Ordering::SeqCst) {
-        CANCEL_NOTIFY.notified().await;
+        notified.as_mut().await;
+        notified.as_mut().enable();
     }
 }
 

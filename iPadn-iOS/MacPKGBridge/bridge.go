@@ -27,6 +27,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"unsafe"
 
 	"github.com/majd/ipatool/v2/internal/sap/assets"
@@ -69,8 +70,8 @@ func failure(output *C.char, capacity C.int32_t, code C.int32_t, summary string,
 	detail := ""
 	if err != nil {
 		detail = err.Error()
-		if len(detail) > 240 {
-			detail = detail[:240]
+		if runes := []rune(detail); len(runes) > 240 {
+			detail = string(runes[:240])
 		}
 		detail = "（" + detail + "）"
 	}
@@ -136,7 +137,7 @@ func iPadnMacPKGDecrypt(hardwareHex *C.char, dpInfo *C.uint8_t, dpInfoLength C.i
 		return failure(message, capacity, -5, "无法读取已下载的 Mac 安装包", err)
 	}
 	defer input.Close()
-	output, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return failure(message, capacity, -6, "无法写入 Mac 安装包", err)
 	}

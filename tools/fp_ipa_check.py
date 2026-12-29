@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Inspect an IPA: per-Mach-O LC_ENCRYPTION_INFO(_64) state + codesign entitlements.
 
 Host-side verifier for the FairPlay research build; no device needed.
@@ -27,7 +27,7 @@ CPU_ARCH_ABI64 = 0x01000000
 def thin_slices(data: bytes, base: int) -> list[dict]:
     if len(data) < 32:
         return []
-    magic, cputype, _sub, _ft, ncmds, sizeofcmds = struct.unpack_from("<IIIIII", data, 0)
+    magic, cputype, _sub, _ft, ncmds, sizeofcmds, _flags, _reserved = struct.unpack_from("<IIIIIIII", data, 0)
     if magic != MH_MAGIC_64:
         return []
     out: list[dict] = []
@@ -49,7 +49,7 @@ def thin_slices(data: bytes, base: int) -> list[dict]:
     return out
 
 
-def parse_slices(data: bytes) -> list[dict]:
+def parse_slices(data: bytes, read_at=None) -> list[dict]:
     if len(data) < 8:
         return []
     magic = struct.unpack_from("<I", data, 0)[0]
@@ -58,20 +58,20 @@ def parse_slices(data: bytes) -> list[dict]:
     if magic in (FAT_CIGAM, FAT_CIGAM_64):
         is64 = magic == FAT_CIGAM_64
         count = struct.unpack_from(">I", data, 4)[0]
+        entry_size = 32 if is64 else 20
         pos = 8
         out: list[dict] = []
         for _ in range(min(count, 64)):
+            if pos + entry_size > len(data):
+                break
             if is64:
-                if pos + 32 > len(data):
-                    break
-                _cpu, _sub, offset, _size, _align, _res = struct.unpack_from("<IIQQII", data, pos)
-                pos += 32
+                # fat_arch / fat_arch_64 fields are always big-endian.
+                _cpu, _sub, offset, _size, _align, _res = struct.unpack_from(">IIQQII", data, pos)
             else:
-                if pos + 20 > len(data):
-                    break
-                _cpu, _sub, offset, _size, _align = struct.unpack_from("<IIIII", data, pos)
-                pos += 20
-            out.extend(thin_slices(data[offset:], offset))
+                _cpu, _sub, offset, _size, _align = struct.unpack_from(">IIIII", data, pos)
+            pos += entry_size
+            slice_data = read_at(offset, 1 << 20) if read_at is not None else data[offset:]
+            out.extend(thin_slices(slice_data, offset))
         return out
     return []
 
@@ -134,7 +134,12 @@ def main() -> int:
                 continue
             with archive.open(name) as handle:
                 head = handle.read(1 << 20)
-            slices = parse_slices(head)
+                # Universal binaries place each thin slice well past the first
+                # MiB, so fetch the header of every slice by offset on demand.
+                def read_at(offset: int, length: int, handle=handle) -> bytes:
+                    handle.seek(offset)
+                    return handle.read(length)
+                slices = parse_slices(head, read_at)
             macho = [s for s in slices if "cryptid" in s]
             if not macho:
                 continue
@@ -151,9 +156,6 @@ def main() -> int:
             print(f"{mark:9} {name}  {states}  ({size} B)")
 
         if args.entitlements:
-            for name in names:
-                if name.endswith(".app/" + args.ipa.split("/")[-1].rsplit(".", 1)[0]) or True:
-                    pass
             # entitlements come from the main executable of Payload/*.app
             candidates = [n for n in names if n.count("/") == 2 and n.startswith("Payload/")
                           and n.split("/")[1].endswith(".app")]

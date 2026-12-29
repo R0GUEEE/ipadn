@@ -12,14 +12,18 @@ extern "C" fn progress(_: *mut c_void, phase: i32, done: u64, total: u64) {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments.len() < 5 {
+    if arguments.len() < 5 || (arguments[0] == "install" && arguments.len() < 6) {
         eprintln!("usage: cli lookup|install <pairing> <host> <port> <bundle-id> [ipa]");
         std::process::exit(2);
     }
+    let port = arguments[3].parse::<u16>().unwrap_or_else(|_| {
+        eprintln!("invalid port: {}", arguments[3]);
+        std::process::exit(2);
+    });
     let request = serde_json::json!({
         "pairing_file": arguments[1],
         "host": arguments[2],
-        "port": arguments[3].parse::<u16>().expect("port"),
+        "port": port,
         "bundle_id": arguments[4],
         "ipa": arguments.get(5),
     });
