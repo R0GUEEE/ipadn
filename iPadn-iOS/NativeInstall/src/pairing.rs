@@ -89,9 +89,24 @@ async fn accept_one(listener: &Option<TcpListener>) -> std::io::Result<tokio::ne
     }
 }
 
+/// Clears the cancel handle only when it still belongs to this pairing, so an
+/// older call finishing cannot wipe a newer pairing's cancel permit.
+struct ClearCancelOnDrop(Arc<Notify>);
+
+impl Drop for ClearCancelOnDrop {
+    fn drop(&mut self) {
+        if let Ok(mut current) = CURRENT.lock() {
+            if current.as_ref().is_some_and(|active| Arc::ptr_eq(active, &self.0)) {
+                *current = None;
+            }
+        }
+    }
+}
+
 pub async fn pair(request: PairRequest, events: Events) -> Result<Json, Failure> {
     let stop = Arc::new(Notify::new());
     *CURRENT.lock().map_err(fail("pairing"))? = Some(stop.clone());
+    let _cancel_guard = ClearCancelOnDrop(stop.clone());
 
     let (v6, v4, port) = listen().await?;
     let mut pairing = RpPairingFile::generate(&request.name);
@@ -125,7 +140,9 @@ pub async fn pair(request: PairRequest, events: Events) -> Result<Json, Failure>
         result = work => result,
     };
     if let Ok(mut current) = CURRENT.lock() {
-        *current = None;
+        if current.as_ref().is_some_and(|active| Arc::ptr_eq(active, &stop)) {
+            *current = None;
+        }
     }
     let device = outcome?;
 

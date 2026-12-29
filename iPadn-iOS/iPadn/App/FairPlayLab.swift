@@ -90,6 +90,10 @@ enum FairPlayLab {
     @MainActor
     static func run(explicitPath: String?, environmentOnly: Bool) async {
         guard tryBeginRun() else { return }
+        defer {
+            finishRun()
+            try? FileManager.default.removeItem(at: markerURL)
+        }
 
         beginUtilities()
         defer { endUtilities() }
@@ -153,8 +157,6 @@ enum FairPlayLab {
         default:
             append(FairPlayLine(kind: .fail, text: "timed out"))
         }
-        finishRun()
-        try? FileManager.default.removeItem(at: markerURL)
     }
 
     private static func beginUtilities() {

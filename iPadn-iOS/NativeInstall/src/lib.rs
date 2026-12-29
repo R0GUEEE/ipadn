@@ -413,15 +413,8 @@ async fn install(request: &Request, progress: Progress) -> Result<Json, Failure>
     let before = cancellable(Box::pin(checked_lookup(&mut session, &request.bundle_id))).await?;
     progress.report(PHASE_CONNECT, 1, 1);
 
-    Box::pin(upload(&mut session, package, progress)).await?;
-    if CANCELLED.load(Ordering::SeqCst) {
-        remove_staged(&mut session).await;
-        return Err(failure("cancelled", "cancelled"));
-    }
-
-    // Upgrade replaces an installed copy in place and keeps its data; the
-    // system reads the purchase record and licence from the package itself.
-    let upgrade = before["installed"] == json!(true);
+    // Validate metadata before uploading the full IPA so a bad request never
+    // leaves a staged package on the device.
     let mut options = plist::Dictionary::new();
     options.insert("CFBundleIdentifier".into(), request.bundle_id.clone().into());
     if let Some(encoded) = request.metadata.as_deref() {
@@ -432,6 +425,15 @@ async fn install(request: &Request, progress: Progress) -> Result<Json, Failure>
         options.insert("iTunesMetadata".into(), plist::Value::Data(record));
     }
     let options = Some(plist::Value::Dictionary(options));
+    Box::pin(upload(&mut session, package, progress)).await?;
+    if CANCELLED.load(Ordering::SeqCst) {
+        remove_staged(&mut session).await;
+        return Err(failure("cancelled", "cancelled"));
+    }
+
+    // Upgrade replaces an installed copy in place and keeps its data; the
+    // system reads the purchase record and licence from the package itself.
+    let upgrade = before["installed"] == json!(true);
     let mut client = match cancellable(async {
         InstallationProxyClient::connect_rsd(&mut session.adapter, &mut session.handshake)
             .await
@@ -462,6 +464,7 @@ async fn install(request: &Request, progress: Progress) -> Result<Json, Failure>
         remove_staged(&mut session).await;
         return Err(fail("install")(error));
     }
+    remove_staged(&mut session).await;
 
     let after = checked_lookup(&mut session, &request.bundle_id).await.ok();
     Ok(json!({ "ok": true, "upgraded": upgrade, "before": before, "after": after }))

@@ -44,7 +44,7 @@ def thin_slices(data: bytes, base: int) -> list[dict]:
                         "cryptsize": cryptsize, "cryptid": cryptid})
         if cmd == LC_CODE_SIGNATURE and pos + 16 <= len(data):
             dataoff, datasize = struct.unpack_from("<II", data, pos + 8)
-            out.append({"codesig": (dataoff, datasize)})
+            out.append({"codesig": (dataoff + base, datasize)})
         pos += cmdsize
     return out
 
@@ -80,20 +80,7 @@ def entitlement_blob(data: bytes) -> bytes | None:
     """Return the entitlements blob from the code signature (CS_ENTITLEMENTS)."""
     if len(data) < 32:
         return None
-    magic, _cpu, _sub, _ft, ncmds, sizeofcmds = struct.unpack_from("<IIIIII", data, 0)
-    if magic != MH_MAGIC_64:
-        return None
-    pos = 32
-    cs_off = None
-    for _ in range(ncmds):
-        if pos + 8 > len(data):
-            break
-        cmd, cmdsize = struct.unpack_from("<II", data, pos)
-        if cmdsize < 8:
-            break
-        if cmd == LC_CODE_SIGNATURE and pos + 16 <= len(data):
-            cs_off = struct.unpack_from("<I", data, pos + 8)[0]
-        pos += cmdsize
+    cs_off = next((s["codesig"][0] for s in parse_slices(data) if "codesig" in s), None)
     if cs_off is None or cs_off + 12 > len(data):
         return None
     blob_magic, _length, count = struct.unpack_from(">III", data, cs_off)

@@ -73,6 +73,17 @@ class FpIpaCheckTests(unittest.TestCase):
         macho = header + cmd + b"\0" * 8 + sig
         self.assertEqual(fp_ipa_check.entitlement_blob(macho), entitlements)
 
+    def test_entitlements_blob_fat(self):
+        entitlements = b"<plist>fat</plist>"
+        blob = struct.pack(">II", 0xFADE7171, 8 + len(entitlements)) + entitlements
+        sig = struct.pack(">III", 0xFADE0CC0, 12 + 8 + len(blob), 1)
+        sig += struct.pack(">II", 5, 12 + 8) + blob
+        cmd = struct.pack("<IIII", 0x1D, 16, 32 + 16 + 8, len(sig))
+        header = struct.pack("<IIIIIIII", MH_MAGIC_64, CPU_TYPE_ARM64, 0, 2, 1, len(cmd), 0, 0)
+        signed = header + cmd + b"\0" * 8 + sig
+        fat = fat_macho([signed, thin_macho(1)])
+        self.assertEqual(fp_ipa_check.entitlement_blob(fat), entitlements)
+
     def test_cli_detects_encrypted_fat_ipa(self):
         buffer = io.BytesIO()
         blob = fat_macho([thin_macho(0) + b"\0" * (1 << 20), thin_macho(1)])
