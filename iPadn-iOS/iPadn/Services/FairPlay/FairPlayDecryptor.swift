@@ -362,12 +362,20 @@ enum FairPlayDecryptor {
             try? manager.removeItem(at: temp)
             throw Failure.cancelled
         }
-        try? manager.removeItem(at: output)
-        do {
-            try manager.moveItem(at: temp, to: output)
-        } catch {
-            try? manager.removeItem(at: temp)
-            throw Failure.packFailed(error.localizedDescription)
+        if FileManager.default.fileExists(atPath: output.path) {
+            do {
+                _ = try manager.replaceItemAt(output, withItemAt: temp)
+            } catch {
+                try? manager.removeItem(at: temp)
+                throw Failure.packFailed(error.localizedDescription)
+            }
+        } else {
+            do {
+                try manager.moveItem(at: temp, to: output)
+            } catch {
+                try? manager.removeItem(at: temp)
+                throw Failure.packFailed(error.localizedDescription)
+            }
         }
         let size = (try? manager.attributesOfItem(atPath: output.path)[.size] as? Int64) ?? 0
         log(FairPlayLine(kind: .ok, text: "wrote \(output.lastPathComponent) (\(size) B)"))

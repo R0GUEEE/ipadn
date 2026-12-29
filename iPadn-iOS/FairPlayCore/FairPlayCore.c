@@ -289,21 +289,25 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count,
             return -1;
         }
         uint32_t n = OSSwapBigToHostInt32(fh.nfat_arch);
-        if (n > 64) n = 64;
+        if (n > 64) { snprintf(err, errlen, "too many fat slices (%u)", n); rc = -1; }
         uint64_t p = sizeof fh;
-        for (uint32_t i = 0; i < n && *count < max; i++) {
+        for (uint32_t i = 0; rc == 0 && i < n && *count < max; i++) {
             uint64_t o = 0, sz = 0;
             uint32_t ct = 0;
             if (is64) {
                 struct fat_arch_64 fa;
-                if (!fp_pread_full(fd, &fa, sizeof fa, (off_t)p)) break;
+                if (!fp_pread_full(fd, &fa, sizeof fa, (off_t)p)) {
+                    snprintf(err, errlen, "short read (fat_arch %u)", i); rc = -1; break;
+                }
                 p += sizeof fa;
                 o = OSSwapBigToHostInt64(fa.offset);
                 sz = OSSwapBigToHostInt64(fa.size);
                 ct = OSSwapBigToHostInt32(fa.cputype);
             } else {
                 struct fat_arch fa;
-                if (!fp_pread_full(fd, &fa, sizeof fa, (off_t)p)) break;
+                if (!fp_pread_full(fd, &fa, sizeof fa, (off_t)p)) {
+                    snprintf(err, errlen, "short read (fat_arch %u)", i); rc = -1; break;
+                }
                 p += sizeof fa;
                 o = OSSwapBigToHostInt32(fa.offset);
                 sz = OSSwapBigToHostInt32(fa.size);
@@ -314,6 +318,19 @@ int fp_parse(const char *path, fp_slice_t *slices, int max, int *count,
             char detail[128] = {0};
             if (fp_parse_thin(fd, o, sz, &slices[*count], detail, sizeof detail) == 0) {
                 (*count)++;
+            } else {
+                snprintf(err, errlen, "slice[%u]: %s", i, detail);
+                rc = -1;
+                break;
+            }
+        }
+        if (rc == 0) {
+            if (n > (uint32_t)max) {
+                snprintf(err, errlen, "fat contains %u slices, limit %d", n, max);
+                rc = -1;
+            } else if (*count == 0) {
+                snprintf(err, errlen, "no readable 64-bit slices in fat binary");
+                rc = -1;
             }
         }
     } else if (magic == MH_MAGIC_64) {

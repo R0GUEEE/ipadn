@@ -175,7 +175,12 @@ public enum TFDownload {
             var info: Data?
             var size: Int?
             walkMetadata(renewed, url: &next, dpInfo: &info, size: &size, log: nil)
-            return next.flatMap(URL.init(string:))
+            guard let next, let rotated = URL(string: next), rotated != url else { return nil }
+            // A rotated install can carry new decryption metadata and size;
+            // steps 3 and 6 must validate against the same tuple as step 2.
+            dpInfo = info
+            declaredSize = size
+            return rotated
         }, log: log)
         let transportBytes = transfer.bytes
         _ = currentURL

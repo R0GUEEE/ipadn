@@ -1900,7 +1900,7 @@ final class TFHomeModel: ObservableObject {
                     let currentDetail = resolvedDetails[app.id]
                     group.addTask {
                         var detail = currentDetail
-                        if detail == nil || (needsBulkFetch && resolvedDetails.isEmpty) {
+                        if detail == nil {
                             if let fresh = await TFAPI.appDetailV3(
                                 appID: app.id,
                                 fallbackName: app.name,

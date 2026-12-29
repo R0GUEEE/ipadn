@@ -311,10 +311,16 @@ final class ZipDirectory {
         var eocd: Int?
         var index = tail.count - 22
         while index >= 0 {
-            if tail.le32(index) == 0x06054B50 { eocd = index; break }
+            if tail.le32(index) == 0x06054B50,
+               index + 22 <= tail.count,
+               let commentLength = tail.le16(index + 20),
+               index + 22 + Int(commentLength) == tail.count {
+                eocd = index
+                break
+            }
             index -= 1
         }
-        guard let eocd, eocd + 22 <= tail.count,
+        guard let eocd,
               let entryCount = tail.le16(eocd + 10),
               let cdOffset = tail.le32(eocd + 16) else {
             try? handle.close()
@@ -480,11 +486,13 @@ final class InflatingReader {
 
             var buffer = [UInt8](repeating: 0, count: 32 * 1024)
             let srcBefore = stream.pointee.src_size
-            let flags: Int32 = consumed >= compressedSize ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+            // Never finalize a prefix read into a capped destination: a small
+            // compressed entry that inflates past 32 KiB would return ERROR and
+            // truncate the Mach-O header. Stop on END or once `target` is met.
             let produced = buffer.withUnsafeMutableBufferPointer { out -> Int in
                 stream.pointee.dst_ptr = out.baseAddress!
                 stream.pointee.dst_size = out.count
-                let status = compression_stream_process(stream, flags)
+                let status = compression_stream_process(stream, 0)
                 if status == COMPRESSION_STATUS_END || status == COMPRESSION_STATUS_ERROR {
                     finished = true
                 }
