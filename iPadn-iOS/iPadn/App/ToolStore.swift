@@ -371,7 +371,7 @@ final class ToolStore: ObservableObject {
     }
     /// Newer store versions of downloaded apps, by `DownloadJob.updateKey`.
     @Published private(set) var availableUpdates: [String: StoreApp] = [:]
-    private var updatesChecked: (date: Date, keys: Set<String>)?
+    private var updatesChecked: (date: Date, keys: Set<String>, country: String)?
     /// Apps kept at a downloaded version: no update reminders. Keyed by
     /// `DownloadJob.updateKey`, valued by the kept version.
     @Published private(set) var keptVersions: [String: String] =
@@ -423,6 +423,7 @@ final class ToolStore: ObservableObject {
     private var prepareTasks: [DownloadTargetKey: Task<Void, Never>] = [:]
     private var prepareTokens: [DownloadTargetKey: UUID] = [:]
     private var ownedRefreshTask: Task<Void, Never>?
+    private var ownedRefreshAccountID: String?
     private var ownedRefreshToken = UUID()
     #if DEBUG
     private var visualPreview = false
@@ -1047,7 +1048,15 @@ final class ToolStore: ObservableObject {
         }
         if !force, let checked = watchChecked, checked.keys == keys, Date().timeIntervalSince(checked.date) < 3 * 3600 { return [] }
         watchChecking = true
-        defer { watchChecking = false }
+        defer {
+            watchChecking = false
+            // An app followed during a check gets its own check right after,
+            // even when this check returns early (failed lookup or country switch).
+            if watchRecheck {
+                watchRecheck = false
+                Task { await self.checkWatched(force: true) }
+            }
+        }
         var listings: [String: [String: StoreApp]] = [:]
         await withTaskGroup(of: (String, [String: StoreApp]?).self) { group in
             for country in countries {
@@ -1114,10 +1123,6 @@ final class ToolStore: ObservableObject {
                 do { try await self.saveCache(next, filename: "favorites.json"); self.favorites = next }
                 catch { self.errorMessage = AppText.text("关注保存失败：\(error.localizedDescription)") }
             }
-        }
-        if watchRecheck {
-            watchRecheck = false
-            Task { await self.checkWatched(force: true) }
         }
         return events
     }
@@ -2147,8 +2152,9 @@ final class ToolStore: ObservableObject {
     }
 
     func startDownload(app: StoreApp, versionID: String?, marketingVersion: String? = nil, switchToDownloadsTab: Bool = false) async throws {
+        let store = settings.store
         var asset = try await SAPSigner.$userInitiated.withValue(true) {
-            try await apple.asset(appID: app.id, versionID: versionID, store: settings.store, useCache: settings.useSignerCache)
+            try await apple.asset(appID: app.id, versionID: versionID, store: store, useCache: settings.useSignerCache)
         }
         // Apple DownloadDispatch often omits artwork even when the store
         // listing showed it. Do not lose that listing before enqueuing.
@@ -2165,7 +2171,7 @@ final class ToolStore: ObservableObject {
         if versionID == nil,
            let extID = asset.app.externalVersionID?.trimmingCharacters(in: .whitespacesAndNewlines),
            !extID.isEmpty {
-            resolvedLatestVersionIDs["\(settings.store.platform.rawValue)|\(app.id)"] = extID
+            resolvedLatestVersionIDs["\(store.platform.rawValue)|\(app.id)"] = extID
         }
         // A delisted app's only artwork may arrive with the download itself.
         if let icon = asset.app.iconURL {
@@ -2185,10 +2191,10 @@ final class ToolStore: ObservableObject {
         #endif
         let jobs = downloads.jobs.filter { $0.status != .failed && $0.updateKey != nil && !$0.storeVersion.isEmpty }
         let keys = Set(jobs.filter { $0.status == .completed }.compactMap(\.updateKey))
-        if !force, let checked = updatesChecked, checked.keys == keys,
-           Date().timeIntervalSince(checked.date) < 6 * 3600 { return }
-        guard !keys.isEmpty else { availableUpdates = [:]; return }
         let country = apple.active.flatMap { StoreService.country(forStorefront: $0.storeFront) } ?? settings.store.country
+        if !force, let checked = updatesChecked, checked.keys == keys,
+           checked.country == country, Date().timeIntervalSince(checked.date) < 6 * 3600 { return }
+        guard !keys.isEmpty else { availableUpdates = [:]; return }
         // The newest version already downloaded (or downloading) per app.
         var newest: [String: String] = [:]
         for job in jobs {
@@ -2230,7 +2236,7 @@ final class ToolStore: ObservableObject {
             if let current = newest[key], VersionOrder.isNewer(app.version, than: current) { updates[key] = app }
         }
         availableUpdates = updates
-        updatesChecked = (Date(), keys)
+        updatesChecked = (Date(), keys, country)
     }
 
     /// A newer iPadn release than the running one, when found.
@@ -2501,6 +2507,7 @@ final class ToolStore: ObservableObject {
     func cancelOwnedRefresh() {
         ownedRefreshTask?.cancel()
         ownedRefreshTask = nil
+        ownedRefreshAccountID = nil
         ownedRefreshToken = UUID()
         ownedLoading = false
         ownedHistoryProgress = nil
@@ -2520,6 +2527,7 @@ final class ToolStore: ObservableObject {
         }
         let token = UUID()
         ownedRefreshToken = token
+        ownedRefreshAccountID = id
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.performRefreshOwned(accountID: id, fullHistory: fullHistory, token: token)
@@ -2537,6 +2545,7 @@ final class ToolStore: ObservableObject {
                 ownedLoading = false
                 ownedHistoryProgress = nil
                 ownedRefreshTask = nil
+                ownedRefreshAccountID = nil
             }
         }
         let previousOwned = ownedByAccount[id] ?? owned
@@ -2558,6 +2567,20 @@ final class ToolStore: ObservableObject {
             return merged
         }
 
+        /// Persist a per-account snapshot only while this refresh is still the
+        /// active one; undo the write if the account was removed mid-flight.
+        func persistSnapshot(_ snapshot: [String: [OwnedApp]]) async throws -> Bool {
+            guard ownedRefreshToken == token, accountRemoving == nil,
+                  apple.accounts.contains(where: { $0.id == id }) else { return false }
+            try await saveCache(snapshot, filename: LocalResources.ownedFilename)
+            guard ownedRefreshToken == token, accountRemoving == nil,
+                  apple.accounts.contains(where: { $0.id == id }) else {
+                try? await saveCache(ownedByAccount, filename: LocalResources.ownedFilename)
+                return false
+            }
+            return true
+        }
+
         do {
             dmapApps = try await apple.ownedApps(useCache: settings.useSignerCache)
             try Task.checkCancellation()
@@ -2572,9 +2595,7 @@ final class ToolStore: ObservableObject {
             owned = mergedInitial
             if ownedStorageError == nil {
                 var snapshot = ownedByAccount; snapshot[id] = mergedInitial
-                try await saveCache(snapshot, filename: LocalResources.ownedFilename)
-                guard ownedRefreshToken == token, accountRemoving == nil,
-                      apple.accounts.contains(where: { $0.id == id }) else { return }
+                guard try await persistSnapshot(snapshot) else { return }
                 ownedByAccount[id] = mergedInitial
                 updateLocalResults()
                 ownedRevision = UUID()
@@ -2629,9 +2650,7 @@ final class ToolStore: ObservableObject {
             owned = merged
             guard ownedStorageError == nil else { ownedError = ownedStorageError; return }
             var snapshot = ownedByAccount; snapshot[id] = merged
-            try await saveCache(snapshot, filename: LocalResources.ownedFilename)
-            guard ownedRefreshToken == token, accountRemoving == nil,
-                  apple.accounts.contains(where: { $0.id == id }) else { return }
+            guard try await persistSnapshot(snapshot) else { return }
             ownedByAccount[id] = merged
             let completedAll = commerceResult.complete && (fullHistory || priorState?.completedFullSync == true || sinceYear == 2008)
             var nextState = ownedHistoryState
@@ -2729,9 +2748,11 @@ final class ToolStore: ObservableObject {
         guard ownedStorageError == nil else { throw ToolError.message(ownedStorageError!) }
         accountRemoving = id
         defer { accountRemoving = nil }
-        if apple.activeID == id {
+        if ownedRefreshAccountID == id || apple.activeID == id {
             ownedRefreshTask?.cancel()
             ownedRefreshTask = nil
+            ownedRefreshAccountID = nil
+            ownedRefreshToken = UUID()
         }
         let removingDsid = apple.accounts.first(where: { $0.id == id })?.dsid ?? ""
         var next = ownedByAccount; next.removeValue(forKey: id)
@@ -2930,14 +2951,21 @@ final class ToolStore: ObservableObject {
         isImportingBackup = true
         defer { isImportingBackup = false }
         if !entries.isEmpty || hasDeviceIdentity {
-            accountOutcome = try apple.importAccountBackup(
-                entries: entries,
-                preferredActiveID: backup.preferredActiveAccountID,
-                deviceGUID: backup.deviceGUID,
-                storeProofRecords: backup.storeProofRecords,
-                policy: accountPolicy,
-                restoreDeviceIdentity: restoreDeviceIdentity
-            )
+            do {
+                accountOutcome = try apple.importAccountBackup(
+                    entries: entries,
+                    preferredActiveID: backup.preferredActiveAccountID,
+                    deviceGUID: backup.deviceGUID,
+                    storeProofRecords: backup.storeProofRecords,
+                    policy: accountPolicy,
+                    restoreDeviceIdentity: restoreDeviceIdentity
+                )
+            } catch {
+                // Restore disk favorites so a failed account import does not
+                // leave half-imported favorites visible on next launch.
+                try? await saveCache(favorites, filename: "favorites.json")
+                throw error
+            }
         }
         favorites = next
         let followed = Set(next.map(\.id))
