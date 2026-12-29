@@ -138,7 +138,9 @@ final class InstallCoordinator {
             let signed = Self.signedSibling(of: package)
             do {
                 let name = signed.deletingPathExtension().lastPathComponent
-                let job = DownloadJob(app: StoreApp(id: bundleID, name: name, bundleID: bundleID, version: ""), status: .completed)
+                let app = (try? PackageService.inspect(signed)) ?? StoreApp(
+                    id: bundleID, name: name, bundleID: bundleID, version: "1.0")
+                let job = DownloadJob(app: app, status: .completed)
                 let installURL = try await installation.automaticInstallURL(job: job, file: signed)
                 let opened = await UIApplication.shared.open(installURL)
                 guard opened else {

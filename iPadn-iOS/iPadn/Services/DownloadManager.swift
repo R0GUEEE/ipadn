@@ -434,17 +434,19 @@ final class DownloadManager: NSObject, ObservableObject {
         #if canImport(TestFlightKit)
         TFTransfer.preferForegroundSession = compatibleDownloadMode || backgroundDownloadsUnavailable
         #endif
+        let previousAutoInstall = autoInstall
+        let previousSilentInstall = silentInstall
         autoInstall = settings.autoInstall
         silentInstall = settings.autoInstall && settings.usesNativeInstallation
         downloadLiveActivityEnabled = settings.downloadLiveActivity
-        if !autoInstall {
+        if !autoInstall, previousAutoInstall {
             pendingAutoInstalls.removeAll()
             pendingExternalAutoInstalls.removeAll()
             silentQueue.removeAll()
             externalSilentTargets.removeAll()
             waitingInstalls = []
             _ = cancelAutoInstall(nil)
-        } else if !silentInstall {
+        } else if !silentInstall, previousSilentInstall {
             silentQueue.removeAll()
             externalSilentTargets.removeAll()
             for id in pendingAutoInstalls where waitsForSilentInstall(id) { markWaiting(id, false) }
@@ -811,7 +813,9 @@ final class DownloadManager: NSObject, ObservableObject {
         let task: URLSessionDownloadTask
         let rawResume = try? Data(contentsOf: LocalResources.resumeURL(id))
         let resumeCompatible: Bool = {
-            guard let rawResume, !rawResume.isEmpty else { return false }
+            // Resume blobs carry the original request's cellular policy; when
+            // Wi-Fi-only is active, start a fresh request so cellular is blocked.
+            guard !wifiOnly || cellularAllowed, let rawResume, !rawResume.isEmpty else { return false }
             // Background URLSession resume blobs contain NSURLSessionResumeInfoTempFileName /
             // background identifier keys that fail when fed into an ephemeral/foreground session.
             if !usingBackground,
@@ -854,6 +858,7 @@ final class DownloadManager: NSObject, ObservableObject {
                 guard let index = self.jobs.firstIndex(where: { $0.id == id }), self.jobs[index].status == .pausing,
                       self.tasks[id] === task else { return }
                 if let data = data { try? data.write(to: LocalResources.resumeURL(id), options: .atomic) }
+                else { try? FileManager.default.removeItem(at: LocalResources.resumeURL(id)) }
                 self.tasks.removeValue(forKey: id)
                 self.transferMetrics.removeValue(forKey: id)
                 self.updateBackgroundTask()
@@ -1997,6 +2002,9 @@ extension DownloadManager: URLSessionDownloadDelegate {
 
             // Save resume data first: it is what lets a cancelled transfer continue.
             if let resume = resume { try? resume.write(to: LocalResources.resumeURL(id), options: .atomic) }
+            else if job.status == .pausing || job.status == .paused {
+                try? FileManager.default.removeItem(at: LocalResources.resumeURL(id))
+            }
             if job.status == .pausing || job.status == .paused { return }
             if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled, resume != nil,
                let index = self.jobs.firstIndex(where: { $0.id == id }) {
