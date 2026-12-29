@@ -19,12 +19,25 @@ struct ZipReader {
         let tailLength = min(65_536, Int(size))
         try handle.seek(toOffset: UInt64(Int(size) - tailLength))
         let tail = try handle.read(upToCount: tailLength) ?? Data()
-        guard let eocdRange = tail.range(of: Data([0x50, 0x4b, 0x05, 0x06]), options: .backwards) else {
-            throw TFError.malformed("zip: 找不到中央目录")
+        // Validate the EOCD comment length instead of matching a bare signature
+        // that could also occur inside the ZIP comment or trailing data.
+        var eocd: Int?
+        var index = tail.count - 22
+        while index >= 0 {
+            guard tail[index] == 0x50, tail[index + 1] == 0x4b,
+                  tail[index + 2] == 0x05, tail[index + 3] == 0x06 else {
+                index -= 1
+                continue
+            }
+            let commentLength = Int(tail[index + 20]) | Int(tail[index + 21]) << 8
+            if index + 22 + commentLength == tail.count {
+                eocd = index
+                break
+            }
+            index -= 1
         }
-        let eocd = Int(eocdRange.lowerBound)
-        guard eocd + 22 <= tail.count else {
-            throw TFError.malformed("zip: 中央目录头截断")
+        guard let eocd else {
+            throw TFError.malformed("zip: 找不到中央目录")
         }
         func u16(_ at: Int) -> Int { Int(tail[at]) | Int(tail[at + 1]) << 8 }
         func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
@@ -119,7 +132,9 @@ struct ZipReader {
                 stream.src_size = inputChunk.count - inputOffset
                 stream.dst_ptr = outBuffer
                 stream.dst_size = space
-                let st = compression_stream_process(&stream, remainingCompressed == 0 ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
+                // Prefix reads intentionally stop early; finalizing with a capped
+                // destination buffer makes compression_stream_process return ERROR.
+                let st = compression_stream_process(&stream, 0)
                 inputOffset = inputChunk.count - stream.src_size
                 return st
             }

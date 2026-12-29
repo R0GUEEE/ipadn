@@ -274,7 +274,9 @@ public enum TFTransfer {
            let bgID = plist["NSURLSessionResumeInfoBackgroundIdentifier"] as? String, !bgID.isEmpty {
             return usingBackground
         }
-        return !usingBackground ? true : true
+        // Resume data without a background identifier comes from a foreground
+        // session and cannot be resumed by a background URLSession.
+        return !usingBackground
     }
 
     static func isBackgroundFileError(_ error: Error) -> Bool {

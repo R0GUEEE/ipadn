@@ -184,7 +184,7 @@ public enum TFAPI {
                                        session: TFSession,
                                        log: @escaping @Sendable (String) -> Void) async -> [String: TFAppDetail] {
         guard !catalogApps.isEmpty else { return [:] }
-        let byID = Dictionary(uniqueKeysWithValues: catalogApps.map { ($0.id, $0) })
+        let byID = Dictionary(catalogApps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let account = session.account.isEmpty ? session.dsid : session.account
         let path = "/v3/accounts/\(account)/apps?allDetailsCount=10000"
         var results: [String: TFAppDetail] = [:]
