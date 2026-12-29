@@ -26,19 +26,26 @@ class OpenStepParser:
         self.tokens = re.findall(r'"(?:\\.|[^"\\])*"|[{}()=;,]|[^\s{}()=;,]+', source)
         self.i = 0
     def take(self):
+        if self.i >= len(self.tokens):
+            raise ValueError("truncated project.pbxproj")
         value = self.tokens[self.i]; self.i += 1; return value
+    def peek(self):
+        if self.i >= len(self.tokens):
+            raise ValueError("truncated project.pbxproj")
+        return self.tokens[self.i]
     def expect(self, value):
-        assert self.take() == value
+        if self.take() != value:
+            raise ValueError(f"expected {value!r} in project.pbxproj")
     def value(self):
         token = self.take()
         if token == "{":
             result = {}
-            while self.tokens[self.i] != "}":
+            while self.peek() != "}":
                 key = self.value(); self.expect("="); result[key] = self.value(); self.expect(";")
             self.expect("}"); return result
         if token == "(":
             result = []
-            while self.tokens[self.i] != ")":
+            while self.peek() != ")":
                 result.append(self.value()); self.expect(",")
             self.expect(")"); return result
         return json.loads(token) if token.startswith('"') else token

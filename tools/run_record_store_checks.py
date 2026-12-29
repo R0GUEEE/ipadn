@@ -4,6 +4,7 @@ Combine observation is irrelevant to these file-lifecycle checks. The store's
 Foundation implementation is compiled unchanged except for its Combine import.
 """
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -83,6 +84,6 @@ def wsl(path):
         return '/mnt/'+path.drive[0].lower()+path.as_posix().split(':',1)[1]
     return path.as_posix()
 files=[root/'iPadn-iOS/iPadn/Services/FairPlay/DecryptRecord.swift',folder/'Shims.swift',folder/'Store.swift',folder/'Main.swift']
-command='swiftc '+' '.join("'"+wsl(p)+"'" for p in files)+' -o /tmp/ipadn-record-check && /tmp/ipadn-record-check'
+command='swiftc '+' '.join(shlex.quote(wsl(p)) for p in files)+' -o /tmp/ipadn-record-check && /tmp/ipadn-record-check'
 runner = ['wsl','-d','Ubuntu','--','bash','-lc',command] if os.name == 'nt' else ['bash','-lc',command]
 subprocess.run(runner,check=True)

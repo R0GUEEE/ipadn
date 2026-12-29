@@ -1,11 +1,16 @@
 """Run a local verification step with a UTF-8 log and reliable exit status."""
+import os
+import re
 import subprocess
 import sys
-import os
 from pathlib import Path
 
+if len(sys.argv) < 3:
+    raise SystemExit('usage: run_ui_pipeline.py <name> <script> [args...]')
 root = Path(__file__).resolve().parents[1]
 name, *command = sys.argv[1:]
+if not re.fullmatch(r'[A-Za-z0-9_.-]+', name) or name in ('.', '..'):
+    raise SystemExit('invalid log name: ' + name)
 log = root / 'artifacts' / 'uiux' / (name + '.log')
 log.parent.mkdir(parents=True, exist_ok=True)
 with log.open('w', encoding='utf-8') as stream:

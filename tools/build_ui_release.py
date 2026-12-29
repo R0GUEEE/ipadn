@@ -1,6 +1,7 @@
 """Release audit through the existing patch-and-verify xtool_build pipeline."""
 import importlib.util
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -12,7 +13,7 @@ spec.loader.exec_module(flow)
 def release_build():
     if os.name=='nt':
         location=flow.win_to_wsl_path(root)
-        command=['wsl','-d','Ubuntu','--','bash','-lc',f"cd '{location}' && /usr/local/bin/xtool dev build --ipa --configuration release"]
+        command=['wsl','-d','Ubuntu','--','bash','-lc',f"cd {shlex.quote(location)} && /usr/local/bin/xtool dev build --ipa --configuration release"]
     else: command=['/usr/local/bin/xtool','dev','build','--ipa','--configuration','release']
     flow.run_step('Build Release IPA with xtool',command)
 
